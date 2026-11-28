@@ -1,1 +1,14 @@
-{"name":"kata-inspired-by-connections-codex-dot","version":"1.0.0","private":true,"type":"module","scripts":{"test":"node --test"}}
+{
+  "name": "kata-inspired-by-connections-codex-dot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit",
+    "compile": "tsc -p tsconfig.json && node scripts/emit-runtime.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

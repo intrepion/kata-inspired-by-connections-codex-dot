@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "noEmitOnError": true,
+    "allowJs": true,
+    "outDir": ".compiled",
+    "rootDir": "."
+  },
+  "include": [
+    "app.ts",
+    "game.ts",
+    "puzzles.ts"
+  ]
+}
