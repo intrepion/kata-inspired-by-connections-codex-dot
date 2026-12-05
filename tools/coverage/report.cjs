@@ -85,7 +85,8 @@ async function run(){
    await pick([groups[0].words[i],groups[1].words[0],groups[2].words[0],groups[3].words[0]]);
   }
   await page.locator("#end").waitFor();
-  assert.equal(await page.locator(".tile").count(),0);
+  assert.equal(await page.locator(".tile:disabled").count(),16);
+  assert.equal(await page.locator("#end .solved").count(),4);
   assert.equal(await page.locator("#history-list li").count(),4);
   await page.locator("#restart").click();
   await page.locator(".tile").first().waitFor();
