@@ -1,0 +1,78 @@
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+const {createServer}=require("node:http");
+const {execFileSync}=require("node:child_process");
+const {createCoverageMap}=require("istanbul-lib-coverage");
+const {createInstrumenter}=require("istanbul-lib-instrument");
+const ts=require("typescript");
+const {chromium}=require(process.env.THREAD_PLAYWRIGHT);
+const files=["app.ts","game.ts","puzzles.ts"],resources=new Map(),zeros={};
+for(const f of files){
+ const i=createInstrumenter({esModules:true,parserPlugins:["typescript"],coverageGlobalScope:"globalThis",coverageGlobalScopeFunc:false});
+ const instrumented=i.instrumentSync(fs.readFileSync(f,"utf8"),f);
+ zeros[f]=i.lastFileCoverage();
+ const {outputText,diagnostics}=ts.transpileModule(instrumented,{fileName:f,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});
+ assert.ok(!diagnostics.some(x=>x.category===ts.DiagnosticCategory.Error));
+ resources.set("/"+f.replace(/\.ts$/,".js"),["text/javascript",outputText]);
+}
+for(const f of fs.readdirSync(".").filter(x=>/^(additional-puzzles|batch-\d+)\.js$/.test(x))){
+ resources.set("/"+f,["text/javascript",fs.readFileSync(f)]);
+}
+resources.set("/",["text/html",fs.readFileSync("index.html")]);
+resources.set("/style.css",["text/css",fs.readFileSync("style.css")]);
+const server=createServer((q,s)=>{const row=resources.get(q.url);if(!row){s.writeHead(404).end();return;}
+ s.writeHead(200,{"Content-Type":row[0],"Cache-Control":"no-store"}).end(row[1]);});
+const cov=createCoverageMap(zeros);
+async function run(){
+ const stage=fs.mkdtempSync(path.join(os.tmpdir(),"common-thread-coverage-"));
+ try{
+  fs.writeFileSync(path.join(stage,"package.json"),'{"type":"module"}');
+  fs.mkdirSync(path.join(stage,"test"));
+  for(const [name,[type,body]] of resources)if(type==="text/javascript")fs.writeFileSync(path.join(stage,name.slice(1)),body);
+  fs.writeFileSync(path.join(stage,"test/game.test.js"),fs.readFileSync("test/game.test.js","utf8")+
+   '\nimport {after as coverageAfter} from "node:test";import {writeFileSync as coverageWrite} from "node:fs";coverageAfter(()=>coverageWrite("coverage.json",JSON.stringify(globalThis.__coverage__)));\n');
+  execFileSync(process.execPath,["--test","test/game.test.js"],{cwd:stage,stdio:"inherit",timeout:30000});
+  cov.merge(JSON.parse(fs.readFileSync(path.join(stage,"coverage.json"),"utf8")));
+ }finally{fs.rmSync(stage,{recursive:true,force:true});}
+ await new Promise((res,rej)=>server.once("error",rej).listen(0,"127.0.0.1",res));
+ const origin="http://127.0.0.1:"+server.address().port;
+ const browser=await chromium.launch();
+ try{
+  const page=await browser.newPage();
+  const errs=[];page.on("pageerror",e=>errs.push(e.message));
+  await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  await page.goto(origin);
+  await page.locator(".tile").first().waitFor();
+  assert.equal(await page.locator(".tile").count(),16);
+  await page.locator("#practice").click();
+  await page.locator("#note-mode").click();
+  await page.locator('[data-note="green"]').click();
+  await page.locator(".tile").first().click();
+  assert.equal(await page.locator("#clear-notes").isEnabled(),true);
+  await page.locator("#clear-notes").click();
+  assert.equal(await page.locator("#clear-notes").isEnabled(),false);
+  await page.locator("#guess-mode").click();
+  const board=await page.evaluate(async()=>{
+   const {puzzles}=await import("/puzzles.js");
+   const words=new Set([...document.querySelectorAll(".tile")].map(b=>b.dataset.word));
+   const p=puzzles.find(x=>x.groups.every(g=>g.words.every(w=>words.has(w))));
+   if(!p)throw Error("Cannot find displayed board");
+   return p.groups;
+  });
+  const pick=async words=>{for(const w of words)await page.locator(".tile").getByText(w,{exact:true}).click();await page.locator("#submit").click();};
+  await pick([...board[0].words.slice(0,3),board[1].words[0]]);
+  assert.match(await page.locator("#message").textContent(),/one word away/i);
+  await pick([...board[0].words.slice(0,3),board[1].words[0]]);
+  assert.match(await page.locator("#message").textContent(),/already tried/i);
+  for(const g of board)await pick(g.words);
+  assert.match(await page.locator("#count").textContent(),/4 \/ 4/);
+  await page.locator("#stats").click();await page.locator("#statistics").waitFor();await page.locator("#close-stats").click();
+  assert.deepEqual(errs,[]);
+  const hit=await page.evaluate(()=>globalThis.__coverage__);
+  assert.deepEqual(Object.keys(hit).sort(),[...files].sort());
+  cov.merge(hit);
+  console.log("PASS: note colors, duplicate one-away guess, solve, and statistics");
+ }finally{await browser.close();}
+ for(const k of ["lines","branches"]){const x=cov.getCoverageSummary()[k];console.log(`First-party app ${k}: ${x.covered}/${x.total} (${(100*x.covered/x.total).toFixed(2)}%)`);}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>server.close());

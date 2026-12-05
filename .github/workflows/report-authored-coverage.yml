@@ -1,0 +1,22 @@
+name: Report authored coverage
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '24'
+      - run: npm ci --prefix tools/coverage --ignore-scripts --no-audit --no-fund
+      - run: npm install --prefix "$RUNNER_TEMP/common-thread" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.64.1
+      - run: |
+          "$RUNNER_TEMP/common-thread/node_modules/.bin/playwright" install --with-deps chromium
+      - run: THREAD_PLAYWRIGHT="$RUNNER_TEMP/common-thread/node_modules/playwright" node tools/coverage/report.cjs
