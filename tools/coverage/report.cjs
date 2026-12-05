@@ -73,6 +73,39 @@ async function run(){
   const hit=await page.evaluate(()=>globalThis.__coverage__);
   assert.deepEqual(Object.keys(hit).sort(),[...files].sort());
   cov.merge(hit);
+  await page.locator("#help").click();await page.locator("#instructions").waitFor();await page.locator("#got-it").click();
+  await page.locator("#new-practice").click();
+  await page.locator("#shuffle").click();
+  const groups=await page.evaluate(async()=>{
+   const {puzzles}=await import("/puzzles.js");
+   const w=new Set([...document.querySelectorAll(".tile")].map(x=>x.dataset.word));
+   return puzzles.find(p=>p.groups.every(g=>g.words.every(x=>w.has(x)))).groups;
+  });
+  for(let i=0;i<4;i++){
+   await pick([groups[0].words[i],groups[1].words[0],groups[2].words[0],groups[3].words[0]]);
+  }
+  await page.locator("#end").waitFor();
+  assert.equal(await page.locator(".tile").count(),0);
+  assert.equal(await page.locator("#history-list li").count(),4);
+  await page.locator("#restart").click();
+  await page.locator(".tile").first().waitFor();
+  assert.equal(await page.locator(".tile").count(),16);
+  cov.merge(await page.evaluate(()=>globalThis.__coverage__));
+  const noStore=await browser.newPage();
+  try{
+   await noStore.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+   await noStore.addInitScript(()=>{
+    Storage.prototype.getItem=()=>{throw Error("Storage blocked");};
+    Storage.prototype.setItem=()=>{throw Error("Storage blocked");};
+   });
+   await noStore.goto(origin);
+   await noStore.locator("#storage-warning").waitFor();
+   await noStore.locator("#practice").click();
+   await noStore.locator(".tile").first().waitFor();
+   assert.equal(await noStore.locator(".tile").count(),16);
+   cov.merge(await noStore.evaluate(()=>globalThis.__coverage__));
+  }finally{await noStore.close();}
+  assert.deepEqual(errs,[]);
   console.log("PASS: note colors, duplicate one-away guess, solve, and statistics");
  }finally{await browser.close();}
  for(const k of ["lines","branches"]){const x=cov.getCoverageSummary()[k];console.log(`First-party app ${k}: ${x.covered}/${x.total} (${(100*x.covered/x.total).toFixed(2)}%)`);}
