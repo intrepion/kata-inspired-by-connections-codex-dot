@@ -59,11 +59,13 @@ async function run(){
    if(!p)throw Error("Cannot find displayed board");
    return p.groups;
   });
-  const pick=async words=>{for(const w of words)await page.locator(".tile").getByText(w,{exact:true}).click();await page.locator("#submit").click();};
+  const pick=async words=>{for(const w of words)await page.locator(".tile[data-word="+JSON.stringify(w)+"]").click();await page.locator("#submit").click();};
   await pick([...board[0].words.slice(0,3),board[1].words[0]]);
   assert.match(await page.locator("#message").textContent(),/one word away/i);
   await pick([...board[0].words.slice(0,3),board[1].words[0]]);
   assert.match(await page.locator("#message").textContent(),/already tried/i);
+  await page.locator("#clear").click();
+  assert.equal(await page.locator("#submit").isDisabled(),true);
   for(const g of board)await pick(g.words);
   assert.match(await page.locator("#count").textContent(),/4 \/ 4/);
   await page.locator("#stats").click();await page.locator("#statistics").waitFor();await page.locator("#close-stats").click();
