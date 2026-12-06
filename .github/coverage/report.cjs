@@ -6,17 +6,16 @@ const {createCoverageMap}=require("istanbul-lib-coverage");
 const {createInstrumenter}=require("istanbul-lib-instrument");
 const ts=require("typescript");
 const {chromium}=require(process.env.THREAD_PLAYWRIGHT);
-const files=["app.ts","game.ts","puzzles.ts"],resources=new Map(),zeros={};
+const corpus=fs.readdirSync(".").filter(x=>/^(additional-puzzles|batch-\d+)\.js$/.test(x));
+const files=["app.ts","game.ts","puzzles.ts",...corpus],resources=new Map(),zeros={};
 for(const f of files){
  const i=createInstrumenter({esModules:true,parserPlugins:["typescript"],coverageGlobalScope:"globalThis",coverageGlobalScopeFunc:false});
  const instrumented=i.instrumentSync(fs.readFileSync(f,"utf8"),f);
  zeros[f]=i.lastFileCoverage();
+ if(f.endsWith(".js")){resources.set("/"+f,["text/javascript",instrumented]);continue;}
  const {outputText,diagnostics}=ts.transpileModule(instrumented,{fileName:f,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});
  assert.ok(!diagnostics.some(x=>x.category===ts.DiagnosticCategory.Error));
  resources.set("/"+f.replace(/\.ts$/,".js"),["text/javascript",outputText]);
-}
-for(const f of fs.readdirSync(".").filter(x=>/^(additional-puzzles|batch-\d+)\.js$/.test(x))){
- resources.set("/"+f,["text/javascript",fs.readFileSync(f)]);
 }
 resources.set("/",["text/html",fs.readFileSync("index.html")]);
 resources.set("/style.css",["text/css",fs.readFileSync("style.css")]);
@@ -36,7 +35,7 @@ async function run(){
  }finally{fs.rmSync(stage,{recursive:true,force:true});}
  await new Promise((res,rej)=>server.once("error",rej).listen(0,"127.0.0.1",res));
  const origin="http://127.0.0.1:"+server.address().port;
- const browser=await chromium.launch();
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined});
  try{
   const page=await browser.newPage();
   const errs=[];page.on("pageerror",e=>errs.push(e.message));
@@ -72,6 +71,7 @@ async function run(){
   assert.deepEqual(errs,[]);
   const hit=await page.evaluate(()=>globalThis.__coverage__);
   assert.deepEqual(Object.keys(hit).sort(),[...files].sort());
+  for(const f of corpus)assert.ok(Object.values(hit[f].s).every(n=>n>0),f+" was not fully initialized");
   cov.merge(hit);
   await page.locator("#help").click();await page.locator("#instructions").waitFor();await page.locator("#got-it").click();
   await page.locator("#new-practice").click();
@@ -107,6 +107,7 @@ async function run(){
    cov.merge(await noStore.evaluate(()=>globalThis.__coverage__));
   }finally{await noStore.close();}
   assert.deepEqual(errs,[]);
+  console.log(`Corpus: ${corpus.length} authored modules initialized in Chromium.`);
   console.log("PASS: note colors, duplicate one-away guess, solve, and statistics");
  }finally{await browser.close();}
  for(const k of ["lines","branches"]){const x=cov.getCoverageSummary()[k];console.log(`First-party app ${k}: ${x.covered}/${x.total} (${(100*x.covered/x.total).toFixed(2)}%)`);}
