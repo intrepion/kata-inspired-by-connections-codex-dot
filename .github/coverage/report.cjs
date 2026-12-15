@@ -46,7 +46,17 @@ async function run(){
   await page.locator("#practice").click();
   await page.locator("#note-mode").click();
   await page.locator('[data-note="green"]').click();
-  await page.locator(".tile").first().click();
+  const noted=await page.locator(".tile").first().getAttribute("data-word");
+  const notedTile=page.locator(".tile[data-word="+JSON.stringify(noted)+"]");
+  await notedTile.click();
+  await page.locator('[data-note="blue"]').click();
+  await notedTile.click();
+  assert.match(await notedTile.getAttribute("aria-label"),/green, blue notes/);
+  await notedTile.click();
+  await page.locator('[data-note="green"]').click();
+  await notedTile.click();
+  assert.match(await page.locator("#message").innerText(),/all notes cleared/);
+  await notedTile.click();
   assert.equal(await page.locator("#clear-notes").isEnabled(),true);
   await page.locator("#clear-notes").click();
   assert.equal(await page.locator("#clear-notes").isEnabled(),false);
@@ -58,6 +68,16 @@ async function run(){
    if(!p)throw Error("Cannot find displayed board");
    return p.groups;
   });
+  const group=board[0].words;
+  const wordTile=w=>page.locator(".tile[data-word="+JSON.stringify(w)+"]");
+  await wordTile(group[0]).click();
+  assert.equal(await wordTile(group[0]).getAttribute("aria-pressed"),"true");
+  await wordTile(group[0]).click();
+  assert.equal(await wordTile(group[0]).getAttribute("aria-pressed"),"false");
+  for(const w of group)await wordTile(w).click();
+  await wordTile(board[1].words[0]).click();
+  assert.equal(await wordTile(board[1].words[0]).getAttribute("aria-pressed"),"false");
+  await page.locator("#clear").click();
   const pick=async words=>{for(const w of words)await page.locator(".tile[data-word="+JSON.stringify(w)+"]").click();await page.locator("#submit").click();};
   await pick([...board[0].words.slice(0,3),board[1].words[0]]);
   assert.match(await page.locator("#message").textContent(),/one word away/i);
@@ -81,13 +101,15 @@ async function run(){
    const w=new Set([...document.querySelectorAll(".tile")].map(x=>x.dataset.word));
    return puzzles.find(p=>p.groups.every(g=>g.words.every(x=>w.has(x)))).groups;
   });
+  await pick(groups[0].words);
   for(let i=0;i<4;i++){
-   await pick([groups[0].words[i],groups[1].words[0],groups[2].words[0],groups[3].words[0]]);
+   await pick([groups[1].words[i],groups[2].words[0],groups[3].words[0],groups[3].words[1]]);
   }
   await page.locator("#end").waitFor();
-  assert.equal(await page.locator(".tile:disabled").count(),16);
-  assert.equal(await page.locator("#end .solved").count(),4);
-  assert.equal(await page.locator("#history-list li").count(),4);
+  assert.equal(await page.locator(".tile:disabled").count(),12);
+  assert.equal(await page.locator("#board .solved").count(),1);
+  assert.equal(await page.locator("#end .solved").count(),3);
+  assert.equal(await page.locator("#history-list li").count(),5);
   await page.locator("#restart").click();
   await page.locator(".tile").first().waitFor();
   assert.equal(await page.locator(".tile").count(),16);
@@ -106,6 +128,56 @@ async function run(){
    assert.equal(await noStore.locator(".tile").count(),16);
    cov.merge(await noStore.evaluate(()=>globalThis.__coverage__));
   }finally{await noStore.close();}
+  const rollover=await browser.newPage();
+  try{
+   await rollover.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+   await rollover.clock.install({time:new Date("2026-10-29T23:59:50Z")});
+   await rollover.addInitScript(()=>{
+    const day=Math.floor(Date.now()/86400000),prefix="common-thread-v2-";
+    localStorage.setItem(prefix+"stats",JSON.stringify({daily:{historic:{won:true}},practice:{}}));
+    const reloadState=localStorage.getItem(prefix+"daily-"+day);
+    if(reloadState===null){
+     window.addUnrecognizedGuess=()=>{
+      const key=prefix+"daily-"+day;
+      const state=JSON.parse(localStorage.getItem(key));
+      state.history.push({outcome:"unrecognized-stored-result"});
+      localStorage.setItem(key,JSON.stringify(state));
+     };
+    }
+    let hidden=false;
+    Object.defineProperty(document,"hidden",{configurable:true,get:()=>hidden});
+    window.showTestTab=value=>{hidden=!value;document.dispatchEvent(new Event("visibilitychange"));};
+    window.readDailyKeys=()=>Object.keys(localStorage).filter(key=>key.startsWith(prefix+"daily-")).sort();
+   });
+   await rollover.goto(origin);
+   assert.match(await rollover.locator("#puzzle-number").innerText(),/20755/);
+   await rollover.evaluate(()=>window.addUnrecognizedGuess());
+   cov.merge(await rollover.evaluate(()=>globalThis.__coverage__));
+   await rollover.reload();
+   assert.match(await rollover.locator("#history-list li").first().innerText(),/Earlier guess.*Result unavailable/s);
+   await rollover.evaluate(()=>window.showTestTab(true));
+   assert.match(await rollover.locator("#puzzle-number").innerText(),/20755/);
+   await rollover.locator("#note-mode").click();
+   await rollover.locator(".tile").first().click();
+   await rollover.locator("#stats").click();
+   assert.match(await rollover.locator("#daily-stats").innerText(),/1 older wins with mistakes unknown/);
+   await rollover.locator("#close-stats").click();
+   await rollover.evaluate(()=>window.showTestTab(false));
+   await rollover.clock.setFixedTime(new Date("2026-10-30T00:00:01Z"));
+   assert.match(await rollover.locator("#puzzle-number").innerText(),/20755/);
+   await rollover.evaluate(()=>window.showTestTab(true));
+   assert.match(await rollover.locator("#puzzle-number").innerText(),/20756/);
+   assert.deepEqual(await rollover.evaluate(()=>window.readDailyKeys()),["common-thread-v2-daily-20755","common-thread-v2-daily-v3-20756"]);
+   await rollover.locator("#practice").click();
+   const practice=await rollover.locator(".tile").allTextContents();
+   await rollover.clock.setFixedTime(new Date("2026-10-31T00:00:01Z"));
+   await rollover.evaluate(()=>window.showTestTab(true));
+   assert.deepEqual(await rollover.locator(".tile").allTextContents(),practice);
+   await rollover.clock.setFixedTime(new Date("2026-11-01T00:00:01Z"));
+   await rollover.locator("#daily").click();
+   assert.match(await rollover.locator("#puzzle-number").innerText(),/20758/);
+   cov.merge(await rollover.evaluate(()=>globalThis.__coverage__));
+  }finally{await rollover.close();}
   assert.deepEqual(errs,[]);
   console.log(`Corpus: ${corpus.length} authored modules initialized in Chromium.`);
   console.log("PASS: note colors, duplicate one-away guess, solve, and statistics");

@@ -35,3 +35,14 @@ test('no-mistake wins count once, separately, and migrate only known completed s
  assert.deepEqual(record(migrated,'daily','known',groups,mistake),migrated);
  assert.equal(totals(record(old,'daily','unknown',groups,{solved:[0,1,2,3]}).daily).unknownNoMistakes,2);
 });
+
+test('defaults and malformed shipped-save fields are normalized without inventing records',()=>{
+ assert.deepEqual(totals(),{played:0,won:0,hardestFirst:0,descending:0,noMistakes:0,unknownNoMistakes:0});
+ for(const input of [null,'blue',[]])assert.deepEqual(normalizeNotes(input),{});
+ assert.deepEqual(normalizeNotes({APPLE:[null,'orange'],PEAR:'green'}),{PEAR:['green']});
+ assert.deepEqual(setNote({APPLE:'yellow'},'APPLE','orange'),{APPLE:['yellow']});
+ assert.deepEqual(normalizeHistory({old:true},puzzles[0].groups),[]);
+ assert.deepEqual(normalizeHistory(['APPLE|PEAR'],puzzles[0].groups),[{words:['APPLE','PEAR'],outcome:'unknown'}]);
+ assert.equal(lastGuessFeedback({outcome:'incorrect'}),null);
+ assert.throws(()=>dailySchedule(puzzles.slice(0,364),YEAR_START),/requires 365/);
+});
